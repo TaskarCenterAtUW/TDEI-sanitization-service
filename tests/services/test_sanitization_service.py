@@ -1,3 +1,4 @@
+import io
 import json
 import os
 import tempfile
@@ -412,6 +413,37 @@ class TestSanitizationService(unittest.TestCase):
 
             self.assertIn("archive.zip", result)
             mock_urlopen.assert_called_once()
+
+    @patch("src.services.sanitization_service.urlrequest.urlopen")
+    def test_download_input_file_encodes_url_path(self, mock_urlopen):
+        prefix = (
+            "https://example.com/osw/jobs/validation/2026/12/"
+            "b2ec3b44-85a4-436b-ba68-29c15d81a333/"
+        )
+        query = "?sv=2026-01-01&sig=abc%2Fdef%2Bghi%3D&sp=r"
+        cases = [
+            ("57813 (1).zip", "57813%20(1).zip"),
+            ("57813%20(1).zip", "57813%20(1).zip"),
+            ("caf\u00e9 (1).zip", "caf%C3%A9%20(1).zip"),
+            ("archive; version 1.zip", "archive;%20version%201.zip"),
+        ]
+        with tempfile.TemporaryDirectory() as temp_dir:
+            service = self._build_service_without_init()
+            service._config = MagicMock()
+            service._config.get_download_directory.return_value = temp_dir
+
+            for filename, encoded_filename in cases:
+                with self.subTest(filename=filename):
+                    mock_urlopen.reset_mock()
+                    mock_urlopen.return_value = io.BytesIO(b"archive contents")
+
+                    result = service.download_input_file(prefix + filename + query, "job-dl")
+
+                    mock_urlopen.assert_called_once_with(
+                        prefix + encoded_filename + query, timeout=120
+                    )
+                    with open(result, "rb") as downloaded:
+                        self.assertEqual(downloaded.read(), b"archive contents")
 
     @patch("src.services.sanitization_service.shutil.copy")
     def test_download_input_file_local_path(self, mock_copy):
