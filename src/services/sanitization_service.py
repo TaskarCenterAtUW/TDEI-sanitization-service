@@ -8,7 +8,7 @@ import time
 from typing import Dict
 from urllib import request as urlrequest
 from urllib.error import URLError, HTTPError
-from urllib.parse import urlparse
+from urllib.parse import quote, urlsplit
 
 import psutil
 from python_ms_core import Core
@@ -170,14 +170,19 @@ class SanitizationService:
         target_directory = os.path.join(self._config.get_download_directory(), job_id)
         os.makedirs(target_directory, exist_ok=True)
 
-        parsed = urlparse(input_path)
+        parsed = urlsplit(input_path)
         filename = os.path.basename(parsed.path) or f"{job_id}.zip"
         local_file_path = os.path.join(target_directory, filename)
 
         with Logger.timer(f"download_input_file (job_id={job_id})"):
             if parsed.scheme in ("http", "https"):
                 try:
-                    with urlrequest.urlopen(input_path, timeout=120) as response, open(local_file_path, "wb") as output_file:
+                    # Encode raw filename characters while preserving existing escapes
+                    # and query parameters (including signed storage URL tokens).
+                    download_url = parsed._replace(
+                        path=quote(parsed.path, safe="/%:@!$&'()*+,;=")
+                    ).geturl()
+                    with urlrequest.urlopen(download_url, timeout=120) as response, open(local_file_path, "wb") as output_file:
                         shutil.copyfileobj(response, output_file)
                 except HTTPError as exc:
                     raise RuntimeError(f"HTTP download failed with status {exc.code}: {exc.reason}") from exc
